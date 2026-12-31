@@ -1,0 +1,139 @@
+<!doctype html><html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="sig-menu-revision" content="a0f52101bbbe6a20665caa78229a95372f0c09e6c5c4d055742e6de80a4a818d"><title>시그 메뉴판</title><style>*{box-sizing:border-box}html,body{margin:0;width:100%;height:100%;overflow:hidden;background:transparent!important}#overlay{width:100%;height:100%}</style></head><body><div id="overlay"></div><script>
+/* Shared transparent overlay renderer. No editor or preview background is exported. */
+function createOverlay(host,cfg,rows,options={}){
+ const ns="http://www.w3.org/2000/svg",doc=host.ownerDocument;
+ const el=(tag,attrs={},parent)=>{let x=doc.createElementNS(ns,tag);for(const [k,v] of Object.entries(attrs))x.setAttribute(k,String(v));if(parent)parent.append(x);return x};
+ const canvas=doc.createElement("canvas"),ctx=canvas.getContext("2d");
+ const num=(x,d=0)=>Number.isFinite(Number(x))?Number(x):d;
+ const lim=(x,a,b)=>Math.max(a,Math.min(b,x));
+ const font=(family,size,weight,italic=false)=>(italic?"italic ":"")+weight+" "+size+"px "+JSON.stringify(family)+',"Malgun Gothic",sans-serif';
+ function measure(s,f){if(!ctx)return s.length*12;ctx.font=f;return ctx.measureText(s).width}
+ const width=Math.max(1,options.width||host.clientWidth||400),height=Math.max(1,options.height||host.clientHeight||1080);
+ const left=num(cfg.marginLeft),right=num(cfg.marginRight), top=num(cfg.marginTop),bottom=num(cfg.marginBottom);
+ const contentW=Math.max(1,width-left-right),visibleH=Math.max(1,height-top-bottom);
+ const gap=num(cfg.gap), col=Math.max(1,num(cfg.column,120));
+ host.replaceChildren();host.style.cssText+=";position:relative;overflow:hidden;background:transparent;";
+ const clip=doc.createElement("div");clip.style.cssText="position:absolute;overflow:hidden;left:"+left+"px;right:"+right+"px;top:"+top+"px;bottom:"+bottom+"px;";host.append(clip);
+ const track=doc.createElement("div");track.style.cssText="position:absolute;top:0;left:0;width:100%;will-change:transform;";clip.append(track);
+ function merged(r,k,field,def){const s=r.style||{};return s[k+field]??s[field]??cfg[k+field]??def}
+ // 제목을 지정하지 않으면 빈 공간을 만들지 않는다.
+ if(cfg.titleEnabled&&String(cfg.title||"").trim())rows=[{id:"menu-title",type:"heading",name:String(cfg.title),style:{align:cfg.titleAlign||"left"}},...rows];
+ const itemLayout=[];
+ let cursor=0;
+ for(const r of rows){
+  let s=r.style||{},before=lim(num(s.before),0,500),after=lim(num(s.after),0,500);
+  let base=r.type==="blank"?s.height??cfg.blankHeight:r.type==="heading"?s.height??cfg.headingHeight:r.type==="free"?s.height??cfg.freeHeight:s.height??cfg.rowHeight;
+  base=lim(num(base,27),r.type==="blank"?0:1,500);
+  itemLayout.push({r,y:cursor+before,h:base});cursor+=before+base+after;
+ }
+ const cycle=Math.max(1,cursor+lim(num(cfg.loopGap),0,1000));
+ const reps=cfg.scroll&&cursor>0?Math.min(500,Math.max(1,Math.ceil(visibleH/cycle))):1;
+ const totalH=cycle*reps;
+ const size=lim(num(cfg.size,22),1,150),weight=lim(num(cfg.weight,400),100,900);
+ const gradMode=cfg.gradientMode, angle=num(cfg.gradientAngle,180);
+ function priceDims(p,fs,family=cfg.priceFont,wt=weight,italic=cfg.italic){
+  const f=font(family,fs,wt,italic), digits=String(p).length, str=Number(p).toLocaleString("en-US"),spacing=num(cfg.priceSpacing);
+  let comma=cfg.digitMode==="manual"?num(cfg.commaWidth,7)*fs/size:measure(",",f);
+  let ref=digits<=4?"5,000":digits===5?"10,000":"100,000";
+  let digit=cfg.digitMode==="manual"?num(cfg.digitWidth,15)*fs/size:(measure(ref,f)-measure(",",f))/(ref.length-1);
+  // The largest glyph is a lower bound to prevent adjacent strokes overlapping.
+  if(cfg.digitMode!=="manual")digit=Math.max(digit,...Array.from("0123456789",d=>measure(d,f)));
+  const slots=Array.from(str,c=>Math.max(0.1,(c===","?comma:digit)+spacing));
+  return {f,str,slots,width:cfg.fixedWidth?slots.reduce((a,b)=>a+b,0):Math.max(0,measure(str,f)+spacing*Math.max(0,str.length-1))};
+ }
+ function priceSize(p,family,wt,base,italic){
+  if(p<1000000)return base;
+  let fs=Math.max(1,base-Math.max(3,num(cfg.millionReduction,3)));
+  if(cfg.millionFit){let target=priceDims(100000,base,family,wt,italic).width;let actual=priceDims(p,fs,family,wt,italic).width;if(actual>target&&actual>0)fs=Math.max(1,fs*target/actual);while(fs>1&&priceDims(p,fs,family,wt,italic).width>target+0.1)fs=Math.max(1,fs-0.1)}
+  return fs
+ }
+ const defsCache=new Map();
+ let serial=0;
+ const svg=el("svg",{width:contentW,height:totalH,viewBox:"0 0 "+contentW+" "+totalH,xmlns:ns},null);
+ svg.style.display="block";svg.style.overflow="visible";
+ const defs=el("defs",{},svg);
+ function gradient(x,y,w,h,key,highlight){
+  const cache="g"+key;if(defsCache.has(cache))return defsCache.get(cache);
+  const rad=angle*Math.PI/180,dx=Math.sin(rad),dy=-Math.cos(rad),len=Math.abs(w*dx)+Math.abs(h*dy)||1;
+  const id="gradient"+serial++;
+  const g=el("linearGradient",{id,gradientUnits:"userSpaceOnUse",x1:x+w/2-dx*len/2,y1:y+h/2-dy*len/2,x2:x+w/2+dx*len/2,y2:y+h/2+dy*len/2},defs);
+  const tint=(v,delta)=>{if(!/^#[0-9a-f]{6}$/i.test(v||""))return v;const a=[1,3,5].map(i=>parseInt(v.slice(i,i+2),16));return "#"+a.map(n=>Math.round(delta>=0?n+(255-n)*delta:n*(1+delta)).toString(16).padStart(2,"0")).join("")};
+  const stops=highlight?[tint(highlight,.25),highlight,tint(highlight,-.22)]:[cfg.gradientTop,cfg.gradientMiddle,cfg.gradientBottom];
+  for(const [offset,color] of [[0,stops[0]],[lim(num(cfg.gradientMid,50),0,100),stops[1]],[100,stops[2]]])el("stop",{offset:offset+"%","stop-color":color},g);
+  const val="url(#"+id+")";defsCache.set(cache,val);return val
+ }
+ function styleText(node,r,k,fill,fs,family,wt,italic,spacing=0){
+  node.style.fontFamily=JSON.stringify(family)+',"Malgun Gothic",sans-serif';node.style.fontSize=fs+"px";node.style.fontWeight=wt;node.style.fontStyle=italic?"italic":"normal";node.style.letterSpacing=spacing+"px";node.style.whiteSpace="pre";node.style.paintOrder="stroke fill markers";node.style.strokeLinejoin="round";node.setAttributeNS("http://www.w3.org/XML/1998/namespace","xml:space","preserve");node.setAttribute("fill",fill);
+  if(merged(r,k,"Outline",true)) {node.setAttribute("stroke",merged(r,k,"StrokeColor","#000000"));node.setAttribute("stroke-width",Math.max(0,num(merged(r,k,"Stroke",1))));}
+  if(merged(r,k,"Shadow",true)){
+   const xx=num(merged(r,k,"ShadowX",1)),yy=num(merged(r,k,"ShadowY",1)),blur=Math.max(0,num(merged(r,k,"Blur",1))),color=merged(r,k,"ShadowColor","#000000");
+   node.style.filter="drop-shadow("+xx+"px "+yy+"px "+blur+"px "+color+")"
+  }
+ }
+ function drawText(parent,r,k,text,x,y,align,fs,family,wt,italic,fill,space=0){
+  const node=el("text",{x,y,"dominant-baseline":"central","text-anchor":align},parent);node.textContent=text;styleText(node,r,k,fill,fs,family,wt,italic,space);return node
+ }
+ for(let rep=0;rep<reps;rep++){
+  const shift=rep*cycle;
+  for(const {r,y,h} of itemLayout){
+   if(r.type==="blank")continue;
+   const s=r.style||{},cy=shift+y+h/2+num(s.dy),grp=el("g",{},svg);
+   if(r.type==="heading"||r.type==="free"){
+    let k=r.type, fs=lim(num(s.size,cfg[k+"Size"]),1,150),family=s.font||cfg[k+"Font"],wt=num(s.weight,cfg[k+"Weight"]),align=s.align||"left", x=align==="right"?contentW:align==="center"?contentW/2:0;
+    drawText(grp,r,k,r.name,x+num(s.dx),cy,align==="right"?"end":align==="center"?"middle":"start",fs,family,wt,s.italic??false,r.color||s.color||cfg[k+"Color"]);continue;
+   }
+   const family=s.priceFont||cfg.priceFont, wt=lim(num(s.weight,weight),100,900),base=lim(num(s.size,size),1,150),italic=s.italic??cfg.italic;
+   const fs=priceSize(r.price,family,wt,base,italic),d=priceDims(r.price,fs,family,wt,italic),align=cfg.priceAlign;
+   const hl=r.highlight?.enabled?r.highlight:null, nameFamily=s.nameFont||cfg.nameFont;
+   const before=String(hl?.priceBefore||""),after=String(hl?.priceAfter||"");
+   const leftW=measure(before,d.f),rightW=measure(after,d.f),priceW=leftW+d.width+rightW;
+   const name=String(hl?.nameBefore||"")+r.name+String(hl?.nameAfter||"");
+   const nf=font(nameFamily,base,wt,italic),nameW=measure(name,nf)+num(cfg.nameSpacing)*Math.max(0,name.length-1);
+   let start,nameStart,nameAnchor="start";
+   const reverse=cfg.order==="name-price",compact=cfg.layoutMode==="compact",side=cfg.side==="right"?"right":"left";
+   if(compact){
+    const total=priceW+gap+nameW,origin=side==="right"?contentW-total:0;
+    start=origin+(reverse?nameW+gap:0);
+    nameStart=origin+(reverse?0:priceW+gap);
+   }else if(reverse){
+    const px=contentW-col;
+    start=px+(align==="left"?0:align==="center"?(col-priceW)/2:col-priceW);
+    nameAnchor=cfg.nameAlign==="left"?"start":cfg.nameAlign==="center"?"middle":"end";
+    nameStart=nameAnchor==="start"?0:nameAnchor==="middle"?(px-gap)/2:px-gap;
+   }else{
+    start=(align==="left"?0:align==="center"?(col-priceW)/2:col-priceW);
+    nameAnchor=cfg.nameAlign==="right"?"end":cfg.nameAlign==="center"?"middle":"start";
+    nameStart=nameAnchor==="end"?contentW:nameAnchor==="middle"?(col+gap+contentW)/2:col+gap;
+   }
+   start+=num(s.dx)+num(s.priceX);nameStart+=num(s.dx)+num(s.nameX);
+   let color=hl?.priceColor||r.color||s.priceColor||cfg.priceColor;
+   if(gradMode!=="off"&&(hl?.priceColor||(!r.color&&!s.priceColor)))color=gradMode==="list"&&!hl?gradient(0,shift,col,cycle,"list"+rep):gradient(start,cy-fs/2,Math.max(1,priceW),fs,"row"+rep+"-"+r.id,hl?.priceColor);
+   if(before)drawText(grp,r,"price",before,start,cy,"start",fs,family,wt,italic,color);
+   if(cfg.fixedWidth){
+    const node=el("text",{y:cy,"dominant-baseline":"central","text-anchor":"middle"},grp);
+    styleText(node,r,"price",color,fs,family,wt,italic);
+    let x=start+leftW;
+    Array.from(d.str).forEach((c,i)=>{const t=el("tspan",{x:x+d.slots[i]/2,y:cy},node);t.textContent=c;x+=d.slots[i]});
+   }else{
+    drawText(grp,r,"price",d.str,start+leftW,cy,"start",fs,family,wt,italic,color,num(cfg.priceSpacing));
+   }
+   if(after)drawText(grp,r,"price",after,start+leftW+d.width,cy,"start",fs,family,wt,italic,color);
+   drawText(grp,r,"name",name,nameStart,cy,nameAnchor,base,nameFamily,wt,italic,hl?.nameColor||s.nameColor||cfg.nameColor,num(cfg.nameSpacing));
+  }
+ }
+ track.append(svg);
+ let animation=null;
+ if(cfg.scroll&&cursor>0&&typeof track.animate==="function"){
+  const copy=svg.cloneNode(true);copy.setAttribute("aria-hidden","true"); // duplicate gradients need unique IDs
+  const ids=new Map();copy.querySelectorAll("[id]").forEach(x=>{const id=x.id||x.getAttribute("id");ids.set(id,id+"-copy");x.setAttribute("id",id+"-copy")});copy.querySelectorAll("[fill]").forEach(x=>{const f=x.getAttribute("fill"),m=f.match(/^url\(#(.+)\)$/);if(m&&ids.has(m[1]))x.setAttribute("fill","url(#"+ids.get(m[1])+")")});track.append(copy);
+  const a=cfg.direction==="down"?[-totalH,0]:[0,-totalH];
+  // duration refers to one original cycle; a repeated short list keeps the same speed.
+  animation=track.animate(a.map(y=>({transform:"translateY("+y+"px)"})),{duration:Math.max(100,num(cfg.seconds,80)*1000*reps),delay:Math.max(0,num(cfg.delay))*1000,iterations:Infinity,easing:"linear",fill:"both"});
+  if(options.paused){animation.pause();animation.currentTime=0}
+  if(options.time!=null)animation.currentTime=options.time;
+ }
+ return {animation,cycle,priceDims,priceSize,destroy(){animation?.cancel();host.replaceChildren()}};
+}
+
+
+const DATA={"cfg":{"priceFont":"Arial Black","nameFont":"Arial Black","headingFont":"Arial Black","freeFont":"Arial Black","size":22,"weight":900,"italic":false,"millionReduction":3,"millionFit":true,"priceColor":"#A8C8FF","nameColor":"#FFFFFF","headingColor":"#49F3AA","freeColor":"#FFE3A0","headingSize":22,"freeSize":22,"headingWeight":400,"freeWeight":400,"gradientMode":"price","gradientAngle":180,"gradientTop":"#B9CFFF","gradientMiddle":"#83B7FF","gradientBottom":"#C3ABFF","gradientMid":50,"fixedWidth":true,"digitMode":"auto","digitWidth":15,"commaWidth":7,"priceAlign":"right","column":120,"gap":13,"priceSpacing":0,"nameSpacing":0,"rowHeight":30,"headingHeight":30,"freeHeight":30,"blankHeight":18,"marginLeft":4,"marginRight":4,"marginTop":3,"marginBottom":0,"loopGap":0,"scroll":true,"direction":"up","seconds":80,"delay":0,"priceOutline":true,"priceStroke":2.8,"priceStrokeColor":"#101014","priceShadow":true,"priceBlur":1.5,"priceShadowColor":"#000000","priceShadowX":1,"priceShadowY":1,"nameOutline":true,"nameStroke":2.8,"nameStrokeColor":"#101014","nameShadow":true,"nameBlur":1.5,"nameShadowColor":"#000000","nameShadowX":1,"nameShadowY":1,"headingOutline":true,"headingStroke":2.8,"headingStrokeColor":"#101014","headingShadow":true,"headingBlur":1.5,"headingShadowColor":"#000000","headingShadowX":1,"headingShadowY":1,"freeOutline":true,"freeStroke":2.8,"freeStrokeColor":"#101014","freeShadow":true,"freeBlur":1.5,"freeShadowColor":"#000000","freeShadowX":1,"freeShadowY":1},"rows":[{"id":"row-1","type":"item","name":"토끼송","price":5000,"color":"","style":{}},{"id":"row-2","type":"item","name":"아봉","price":5010,"color":"","style":{}},{"id":"row-3","type":"item","name":"야르송","price":5030,"color":"","style":{}},{"id":"row-4","type":"item","name":"배달의민족 주문","price":5050,"color":"","style":{}},{"id":"row-5","type":"item","name":"간바떼","price":5100,"color":"","style":{}},{"id":"row-6","type":"item","name":"키세스","price":5200,"color":"","style":{}},{"id":"row-7","type":"item","name":"삐끼삐끼","price":5300,"color":"","style":{}},{"id":"row-8","type":"item","name":"no Bachidao","price":5400,"color":"","style":{}},{"id":"row-9","type":"item","name":"살구야","price":5500,"color":"","style":{}},{"id":"row-10","type":"item","name":"오에오","price":5555,"color":"","style":{}},{"id":"row-11","type":"item","name":"바니바니","price":5600,"color":"","style":{}},{"id":"row-12","type":"item","name":"홀드업","price":5700,"color":"","style":{}},{"id":"row-13","type":"item","name":"링링","price":5800,"color":"","style":{}},{"id":"row-14","type":"item","name":"결국 너야","price":5900,"color":"","style":{}},{"id":"row-15","type":"item","name":"빛을 따라서","price":5990,"color":"","style":{}},{"id":"row-16","type":"item","name":"날라리","price":6000,"color":"","style":{}},{"id":"row-17","type":"item","name":"이퓨럽미","price":6060,"color":"","style":{}},{"id":"row-18","type":"item","name":"사랑받을 준비완료","price":6100,"color":"","style":{}},{"id":"row-19","type":"item","name":"간바레 센빠이","price":6200,"color":"","style":{}},{"id":"row-20","type":"item","name":"오버드라이브","price":6220,"color":"","style":{}},{"id":"row-21","type":"item","name":"앙탈","price":6400,"color":"","style":{}},{"id":"row-22","type":"item","name":"내꺼야","price":6440,"color":"","style":{}},{"id":"row-23","type":"item","name":"뾱뾱이","price":6500,"color":"","style":{}},{"id":"row-24","type":"item","name":"LSD","price":6600,"color":"","style":{}},{"id":"row-25","type":"item","name":"캐치캐치","price":6700,"color":"","style":{}},{"id":"row-26","type":"item","name":"크레이지러브","price":6800,"color":"","style":{}},{"id":"row-27","type":"item","name":"하트하트","price":6900,"color":"","style":{}},{"id":"row-28","type":"item","name":"아찔하게","price":7000,"color":"","style":{}},{"id":"row-29","type":"item","name":"푱푱","price":7100,"color":"","style":{}},{"id":"row-30","type":"item","name":"바람아 불어라","price":7300,"color":"","style":{}},{"id":"row-31","type":"item","name":"포켓몬댄스","price":7400,"color":"","style":{}},{"id":"row-32","type":"item","name":"탕탕탕","price":7500,"color":"","style":{}},{"id":"row-33","type":"item","name":"경고준다","price":7550,"color":"","style":{}},{"id":"row-34","type":"item","name":"체온","price":7600,"color":"","style":{}},{"id":"row-35","type":"item","name":"헤비머신건","price":7700,"color":"","style":{}},{"id":"row-36","type":"item","name":"출항","price":7777,"color":"","style":{}},{"id":"row-37","type":"item","name":"할 것","price":7800,"color":"","style":{}},{"id":"row-38","type":"item","name":"팬서비스","price":7900,"color":"","style":{}},{"id":"row-39","type":"item","name":"바람피면 뒤지는거야","price":7901,"color":"","style":{}},{"id":"row-40","type":"item","name":"솜사탕","price":8000,"color":"","style":{}},{"id":"row-41","type":"item","name":"12345678","price":8100,"color":"","style":{}},{"id":"row-42","type":"item","name":"공주등장","price":8200,"color":"","style":{}},{"id":"row-43","type":"item","name":"전야","price":8300,"color":"","style":{}},{"id":"row-44","type":"item","name":"빛을따라서","price":8400,"color":"","style":{}},{"id":"row-45","type":"item","name":"푸른산호초","price":8450,"color":"","style":{}},{"id":"row-46","type":"item","name":"반야심경","price":8490,"color":"","style":{}},{"id":"row-47","type":"item","name":"납작가슴","price":8500,"color":"","style":{}},{"id":"row-48","type":"item","name":"자기야 화풀어","price":8600,"color":"","style":{}},{"id":"row-49","type":"item","name":"무아","price":8700,"color":"","style":{}},{"id":"row-50","type":"item","name":"왜요왜요","price":8800,"color":"","style":{}},{"id":"row-51","type":"item","name":"돈텔마마","price":8888,"color":"","style":{}},{"id":"row-52","type":"item","name":"체온","price":8900,"color":"","style":{}},{"id":"row-53","type":"item","name":"람보르기니","price":8989,"color":"","style":{}},{"id":"row-54","type":"item","name":"게임오버","price":9000,"color":"","style":{}},{"id":"row-55","type":"item","name":"나랑사귈래","price":9100,"color":"","style":{}},{"id":"row-56","type":"item","name":"복고","price":9200,"color":"","style":{}},{"id":"row-57","type":"item","name":"loca트리플샷","price":9290,"color":"","style":{}},{"id":"row-58","type":"item","name":"더티섹시 사이렌","price":9292,"color":"","style":{}},{"id":"row-59","type":"item","name":"모시모시","price":9300,"color":"","style":{}},{"id":"row-60","type":"item","name":"럼블","price":9360,"color":"","style":{}},{"id":"row-61","type":"item","name":"홀리몰리","price":9400,"color":"","style":{}},{"id":"row-62","type":"item","name":"진압해","price":9500,"color":"","style":{}},{"id":"row-63","type":"item","name":"헤비머신건","price":9600,"color":"","style":{}},{"id":"row-64","type":"item","name":"개굴개굴","price":9700,"color":"","style":{}},{"id":"row-65","type":"item","name":"크레이지러브","price":9800,"color":"","style":{}},{"id":"row-66","type":"item","name":"엉큰녀","price":9860,"color":"","style":{}},{"id":"row-67","type":"item","name":"럼블","price":9900,"color":"","style":{}},{"id":"row-68","type":"item","name":"에헤헤","price":9999,"color":"","style":{}},{"id":"row-69","type":"item","name":"랜덤시그니처","price":10000,"color":"","style":{}},{"id":"row-70","type":"item","name":"새드보이","price":10100,"color":"","style":{}},{"id":"row-71","type":"item","name":"터미널","price":10200,"color":"","style":{}},{"id":"row-72","type":"item","name":"와타시","price":10210,"color":"","style":{}},{"id":"row-73","type":"item","name":"wop","price":10300,"color":"","style":{}},{"id":"row-74","type":"item","name":"귀멸의칼날","price":10330,"color":"","style":{}},{"id":"row-75","type":"item","name":"콩나물","price":10401,"color":"","style":{}},{"id":"row-76","type":"item","name":"만개화","price":10440,"color":"","style":{}},{"id":"row-77","type":"item","name":"센세","price":10500,"color":"","style":{}},{"id":"row-78","type":"item","name":"사이렌","price":10600,"color":"","style":{}},{"id":"row-79","type":"item","name":"사랑한다x발년아","price":10700,"color":"","style":{}},{"id":"row-80","type":"item","name":"하이","price":10770,"color":"","style":{}},{"id":"row-81","type":"item","name":"역도","price":10800,"color":"","style":{}},{"id":"row-82","type":"item","name":"스키","price":10900,"color":"","style":{}},{"id":"row-83","type":"item","name":"죽순","price":10990,"color":"","style":{}},{"id":"row-84","type":"item","name":"아헤가오","price":11000,"color":"","style":{}},{"id":"row-85","type":"item","name":"바우치","price":11100,"color":"","style":{}},{"id":"row-86","type":"item","name":"바밤바","price":11111,"color":"","style":{}},{"id":"row-87","type":"item","name":"오빠 나 해도돼?","price":11200,"color":"","style":{}},{"id":"row-88","type":"item","name":"엉큰녀","price":11200,"color":"","style":{}},{"id":"row-89","type":"item","name":"다크사이드","price":11300,"color":"","style":{}},{"id":"row-90","type":"item","name":"호텔파티","price":11400,"color":"","style":{}},{"id":"row-91","type":"item","name":"러브","price":11900,"color":"","style":{}},{"id":"row-92","type":"item","name":"기모아차차(젖젖)","price":12200,"color":"","style":{}},{"id":"row-93","type":"item","name":"모또모또하야꾸","price":12900,"color":"","style":{}},{"id":"row-94","type":"item","name":"루니솔라","price":16000,"color":"","style":{}},{"id":"row-95","type":"item","name":"역부부","price":19000,"color":"","style":{}},{"id":"row-96","type":"item","name":"핵공격","price":20000,"color":"","style":{}},{"id":"row-97","type":"item","name":"텐션올려","price":20200,"color":"","style":{}},{"id":"row-98","type":"item","name":"드라군","price":22000,"color":"","style":{}},{"id":"row-99","type":"item","name":"백갑숙도","price":22000,"color":"","style":{}},{"id":"row-100","type":"item","name":"리라이트더스타","price":49000,"color":"","style":{}},{"id":"row-101","type":"item","name":"설인아신호탄","price":50500,"color":"","style":{}},{"id":"row-102","type":"item","name":"분수쇼","price":56000,"color":"","style":{}},{"id":"row-103","type":"item","name":"1995","price":64000,"color":"","style":{}},{"id":"row-104","type":"item","name":"비행","price":99900,"color":"","style":{}},{"id":"row-105","type":"item","name":"설인아의VIP","price":100000,"color":"","style":{}},{"id":"row-106","type":"item","name":"작은케이","price":100100,"color":"","style":{}},{"id":"row-107","type":"item","name":"큰케이","price":100200,"color":"","style":{}},{"id":"row-108","type":"item","name":"MVP설인아","price":1000000,"color":"","style":{}}]};let current;function start(){current?.destroy();current=createOverlay(document.getElementById("overlay"),DATA.cfg,DATA.rows)}start();if(document.fonts)document.fonts.ready.then(start);window.addEventListener("resize",start);</script></body></html>
